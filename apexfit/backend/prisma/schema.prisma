@@ -1,0 +1,248 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id             String         @id @default(cuid())
+  email          String         @unique
+  name           String
+  passwordHash   String
+  plan           Plan           @default(FREE)
+  stripeCustomId String?
+  avatarUrl      String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  bodyLogs       BodyLog[]
+  coachMessages  CoachMessage[]
+  dailyFocus     DailyFocus[]
+  meals          Meal[]
+  nutritionLogs  NutritionLog[]
+  strengthLogs   StrengthLog[]
+  profile        UserProfile?
+  workouts       Workout[]
+
+  @@map("users")
+}
+
+model UserProfile {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  height        Float?
+  targetWeight  Float?
+  age           Int?
+  activityLevel String?  @default("MODERATE")
+  goals         String[] @default([])
+  equipment     String?  // free text, e.g. "dumbbells, barbell, pull-up bar" — used to personalize AI-generated workouts
+  injuries      String?  // free text, e.g. "left shoulder, lower back" — used to exclude exercises that stress those areas
+  updatedAt     DateTime @updatedAt
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_profiles")
+}
+
+model DailyFocus {
+  id        String   @id @default(cuid())
+  userId    String
+  date      DateTime @db.Date // one row per user per calendar day — same pattern as NutritionLog.date
+  focus     String   // the BASE recommendation (least-recently-trained group, or REST DAY) — injury safety is layered on top fresh at read time, not baked in here
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date])
+  @@map("daily_focus")
+}
+
+model BodyLog {
+  id         String   @id @default(cuid())
+  userId     String
+  weight     Float
+  bodyFat    Float?
+  muscleMass Float?
+  notes      String?
+  loggedAt   DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, loggedAt])
+  @@map("body_logs")
+}
+
+model Workout {
+  id             String            @id @default(cuid())
+  userId         String
+  name           String
+  type           WorkoutType
+  intensity      Intensity         @default(MODERATE)
+  durationMin    Int               @default(0)
+  caloriesBurned Int               @default(0)
+  volumeKg       Float             @default(0)
+  avgHeartRate   Int?
+  notes          String?
+  completed      Boolean           @default(false)
+  completedAt    DateTime?
+  scheduledAt    DateTime?
+  createdAt      DateTime          @default(now())
+  exercises      WorkoutExercise[]
+  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, scheduledAt])
+  @@map("workouts")
+}
+
+model Exercise {
+  id           String            @id @default(cuid())
+  name         String            @unique
+  muscleGroup  MuscleGroup
+  equipment    String?
+  videoUrl     String?
+  description  String?
+  strengthLogs StrengthLog[]
+  workoutSets  WorkoutExercise[]
+
+  @@map("exercises")
+}
+
+model WorkoutExercise {
+  id           String   @id @default(cuid())
+  workoutId    String
+  exerciseId   String
+  exerciseName String   @default("") // denormalized alongside exerciseId — no join needed for display
+  sets         Int      @default(3)
+  reps         Int      @default(10)
+  weightKg     Float    @default(0)
+  restSec      Int      @default(90)
+  order        Int      @default(0)
+  exercise     Exercise @relation(fields: [exerciseId], references: [id])
+  workout      Workout  @relation(fields: [workoutId], references: [id], onDelete: Cascade)
+
+  @@map("workout_exercises")
+}
+
+model StrengthLog {
+  id           String   @id @default(cuid())
+  userId       String
+  exerciseId   String
+  exerciseName String   @default("") // denormalized alongside exerciseId — no join needed for display
+  weightKg     Float
+  reps         Int
+  isPR         Boolean  @default(false)
+  loggedAt     DateTime @default(now())
+  exercise     Exercise @relation(fields: [exerciseId], references: [id])
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, exerciseId, loggedAt])
+  @@map("strength_logs")
+}
+
+model NutritionLog {
+  id        String   @id @default(cuid())
+  userId    String
+  date      DateTime @db.Date
+  calories  Int      @default(0)
+  proteinG  Float    @default(0)
+  carbsG    Float    @default(0)
+  fatsG     Float    @default(0)
+  waterMl   Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  meals     Meal[]
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date])
+  @@map("nutrition_logs")
+}
+
+model Meal {
+  id             String       @id @default(cuid())
+  userId         String
+  nutritionLogId String
+  name           String
+  items          String?
+  calories       Int          @default(0)
+  proteinG       Float        @default(0)
+  carbsG         Float        @default(0)
+  fatsG          Float        @default(0)
+  loggedAt       DateTime     @default(now())
+  nutritionLog   NutritionLog @relation(fields: [nutritionLogId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, loggedAt])
+  @@map("meals")
+}
+
+model CoachMessage {
+  id        String   @id @default(cuid())
+  userId    String
+  role      String
+  content   String
+  tokens    Int?
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("coach_messages")
+}
+
+model SubscriptionLog {
+  id            String   @id @default(cuid())
+  userId        String
+  fromPlan      String
+  toPlan        String
+  transactionId String?
+  method        String?
+  amountPaise   Int?
+  createdAt     DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@map("subscription_logs")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model fitness_embeddings {
+  id            String                  @id @default(dbgenerated("(gen_random_uuid())::text"))
+  user_id       String
+  chunk_type    String
+  content       String
+  embedding     Json                    @default("[]") // legacy JSONB — kept for backfill/rollback safety
+  embedding_vec Unsupported("vector(768)")? // pgvector native column, used for retrieval
+  metadata      Json                    @default("{}")
+  created_at    DateTime                @default(now())
+
+  @@index([user_id, chunk_type], map: "fitness_embeddings_type_idx")
+  @@index([user_id], map: "fitness_embeddings_user_idx")
+}
+
+enum Plan {
+  FREE
+  PRO
+  ELITE
+}
+
+enum WorkoutType {
+  STRENGTH
+  CARDIO
+  HIIT
+  YOGA
+  RECOVERY
+}
+
+enum Intensity {
+  LOW
+  MODERATE
+  HIGH
+  MAX
+}
+
+enum MuscleGroup {
+  CHEST
+  BACK
+  SHOULDERS
+  ARMS
+  LEGS
+  CORE
+  FULL_BODY
+}
